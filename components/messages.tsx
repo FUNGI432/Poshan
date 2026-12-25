@@ -1,6 +1,10 @@
 // components/Messages.tsx
-import { Message } from 'ai';
 import MessageBox from '@/components/messagebox';
+
+export interface Message {
+  role: 'user' | 'assistant';
+  content: string;
+}
 
 interface MessagesProps {
   messages: Message[];
