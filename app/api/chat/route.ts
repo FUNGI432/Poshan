@@ -1,21 +1,22 @@
-//app/api/chat/route.ts
-import { GoogleGenerativeAI, HarmCategory, HarmBlockThreshold } from '@google/generative-ai';
-import { NextResponse } from 'next/server';
+import { ask, failed } from "@/lib/ai";
+import { readBody, text, turns } from "@/lib/guard";
 
-const genAI = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY!);
+const FIELDS = ["id", "name", "genericName", "description", "indications", "warnings", "dosage"] as const;
+type Medicine = Record<(typeof FIELDS)[number], string>;
 
-function createSystemPrompt(medicineData: any, source: 'FDA' | 'LLM') {
+function createSystemPrompt(m: Medicine) {
+  const source = m.id.startsWith("gemini-") ? "medical" : "FDA";
   return `
 You are a knowledgeable medical information assistant. You provide factual information about medicines based on official data. You should:
 
 MEDICINE CONTEXT:
-Using verified ${source === 'FDA' ? 'FDA' : 'medical'} data for ${medicineData.name}:
-- Name: ${medicineData.name}
-- Generic Name: ${medicineData.genericName}
-- Description: ${medicineData.description}
-- Indications: ${medicineData.indications}
-- Warnings: ${medicineData.warnings}
-- Dosage: ${medicineData.dosage}
+Using verified ${source} data for ${m.name}:
+- Name: ${m.name}
+- Generic Name: ${m.genericName}
+- Description: ${m.description}
+- Indications: ${m.indications}
+- Warnings: ${m.warnings}
+- Dosage: ${m.dosage}
 
 YOUR APPROACH:
 1. Share information from the official data clearly and directly
@@ -32,62 +33,15 @@ Remember: While recommending consulting healthcare providers when needed, you sh
 }
 
 export async function POST(request: Request) {
+  const read = await readBody(request);
+  if ("refused" in read) return read.refused;
+  const given = read.body.medicineData, messages = turns(read.body.messages);
+  if (!given || typeof given !== "object") return Response.json({ error: "Medicine data is required" }, { status: 400 });
+  if (!messages) return Response.json({ error: "A question is required" }, { status: 400 });
+  const medicine = Object.fromEntries(FIELDS.map((f) => [f, text((given as Record<string, unknown>)[f], 8000)])) as Medicine;
   try {
-    const { messages, medicineData } = await request.json();
-    
-    if (!medicineData) {
-      return NextResponse.json({ error: 'Medicine data is required' }, { status: 400 });
-    }
-
-    // Determine data source
-    const dataSource = medicineData.id?.startsWith('gemini-') ? 'LLM' : 'FDA';
-    const systemPrompt = createSystemPrompt(medicineData, dataSource);
-
-    // Format messages for Gemini
-    const formattedMessages = [
-      {
-        role: 'model',
-        parts: [{ text: systemPrompt }]
-      },
-      ...messages.map((message: any) => ({
-        role: message.role === 'user' ? 'user' : 'model',
-        parts: [{ text: message.content }]
-      }))
-    ];
-
-    // Initialize Gemini model with more conversational settings
-    const model = genAI.getGenerativeModel({ 
-      model: "gemini-1.5-flash",
-      generationConfig: {
-        temperature: 0.7, // Increased for more natural responses
-        maxOutputTokens: 1000,
-        topK: 40,
-        topP: 0.8,
-      }
-    });
-
-    // Generate response
-    const result = await model.generateContent({
-      contents: formattedMessages,
-      safetySettings: [{
-        category: HarmCategory.HARM_CATEGORY_HARASSMENT,
-        threshold: HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE,
-      }]
-    });
-
-    const response = await result.response;
-    const text = response.text();
-
-    return NextResponse.json({ response: text });
-    
+    return Response.json({ response: await ask(createSystemPrompt(medicine), messages, { temperature: 0.7, maxOutputTokens: 1000, topK: 40, topP: 0.8 }) });
   } catch (error) {
-    console.error('Chat error:', error);
-    return NextResponse.json(
-      { 
-        error: 'Failed to process chat message',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      }, 
-      { status: 500 }
-    );
+    return failed("The chat", error);
   }
 }

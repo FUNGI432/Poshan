@@ -1,7 +1,5 @@
-import { NextResponse } from 'next/server';
-import { GoogleGenerativeAI } from '@google/generative-ai';
-
-const genAI = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY!);
+import { ask, failed } from "@/lib/ai";
+import { readBody, text } from "@/lib/guard";
 
 const SYSTEM_PROMPT = `
 You are an AI Medical Assistant. Your role includes:
@@ -27,39 +25,14 @@ Match the user language, if the user has texted in the hindi then reply them in 
 `;
 
 export async function POST(request: Request) {
+  const read = await readBody(request);
+  if ("refused" in read) return read.refused;
+  const query = text(read.body.query, 4000);
+  if (!query) return Response.json({ error: "Invalid input: No query provided" }, { status: 400 });
   try {
-    const { query } = await request.json();
-    if (!query || typeof query !== 'string') {
-      return NextResponse.json({ error: 'Invalid input: No query provided' }, { status: 400 });
-    }
-
-    console.log('Processing user query:', query);
-
-    // Determine response complexity
     const complexity = query.length > 100 ? "detailed" : "concise";
-
-    // Initialize the AI model
-    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
-
-    console.log('Sending request to Gemini API...');
-
-    // Process user input with dynamic response instruction
-    const result = await model.generateContent([
-      { text: SYSTEM_PROMPT },
-      { text: INSTRUCTIONS },
-      { text: `User Query: ${query}\n\nResponse type: ${complexity}` }
-    ]);
-
-    const response = await result.response;
-    const aiResponse = response.text();
-
-    return NextResponse.json({ response: aiResponse });
+    return Response.json({ response: await ask(SYSTEM_PROMPT + INSTRUCTIONS, [`User Query: ${query}\n\nResponse type: ${complexity}`]) });
   } catch (error) {
-    console.error('Medical assistant error:', error);
-    return NextResponse.json({
-      error: 'Internal Server Error',
-      details: error instanceof Error ? error.message : 'Unknown error',
-      timestamp: new Date().toISOString()
-    }, { status: 500 });
+    return failed("The assistant", error);
   }
 }
