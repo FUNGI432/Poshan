@@ -1,31 +1,22 @@
-/** @type {import('next').NextConfig} */
-const nextConfig = {
-  images: {
-    domains: ["localhost", "media.licdn.com"],
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "i.pravatar.cc",
-      },
-      {
-        protocol: "https",
-        hostname: "images.unsplash.com",
-      },
-      {
-        protocol: "https",
-        hostname: "github.com",
-      },
-    ],
-  },
+import type { NextConfig } from "next";
 
-  // (Optional) Export as a standalone site
-  // See https://nextjs.org/docs/pages/api-reference/next-config-js/output#automatically-copying-traced-files
-  output: "standalone", // Feel free to modify/remove this option
-
-  // Indicate that these packages should not be bundled by webpack
-  experimental: {
-    serverComponentsExternalPackages: ["sharp", "onnxruntime-node"],
-  },
+const nextConfig: NextConfig = {
+  output: "standalone",
+  poweredByHeader: false,
+  images: { remotePatterns: [{ protocol: "https", hostname: "media.licdn.com" }] }, // team photos
+  headers: async () => [
+    {
+      source: "/:path*",
+      headers: [
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "X-Frame-Options", value: "DENY" },
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'" },
+        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
+      ],
+    },
+  ],
+  outputFileTracingIncludes: { "/api/analyze": ["./public/images/*"] },
 };
 
-module.exports = nextConfig;
+export default nextConfig;

@@ -122,35 +122,47 @@
 // export default ChatComponent;
 "use client";
 
-import { useChat } from "ai/react";
+import { useState } from "react";
 import { Textarea } from "./ui/textarea";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
-import { CornerDownLeft, Loader2, FileText, ChevronDown } from "lucide-react";
-import Messages from "@/components/messages";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import Markdown from "@/components/markdown";
+import { CornerDownLeft, Loader2 } from "lucide-react";
+import Messages, { type Message } from "@/components/messages";
 
 interface ChatComponentProps {
   reportData?: string | null;
 }
 
 const ChatComponent = ({ reportData }: ChatComponentProps) => {
-  const { messages, input, handleInputChange, handleSubmit, isLoading, data } =
-    useChat({
-      api: "/api/medichatgemini",
-    });
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [input, setInput] = useState("");
+  const [error, setError] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
 
-  const getRetrievals = () => {
-    if (data && data.length > 0) {
-      const lastData = data[data.length - 1] as any;
-      return lastData?.retrievals || "";
+  const send = async () => {
+    const question = input.trim();
+    if (!question || isLoading) return;
+    const next: Message[] = [...messages, { role: "user", content: question }];
+    setMessages(next);
+    setInput("");
+    setError("");
+    setIsLoading(true);
+    try {
+      const res = await fetch("/api/medichatgemini", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: next, reportData: reportData || "" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      setMessages([...next, { role: "assistant", content: data.response }]);
+    } catch (err) {
+      setMessages(messages); // take the question back, so it can be sent again
+      setInput(question);
+      setError((err instanceof Error && err.message) || "Failed to send message. Please try again.");
+    } finally {
+      setIsLoading(false);
     }
-    return "";
   };
 
   return (
@@ -185,41 +197,19 @@ const ChatComponent = ({ reportData }: ChatComponentProps) => {
         )}
       </div>
 
-      {/* Relevant Information Section */}
-      {data && data.length > 0 && getRetrievals() && (
-        <Collapsible className="rounded-xl bg-gray-100 border border-gray-200">
-          <CollapsibleTrigger className="flex w-full items-center justify-between p-4 hover:bg-gray-200 transition-colors rounded-t-xl">
-            <div className="flex items-center gap-2 text-gray-800 font-medium">
-              <FileText className="w-4 h-4" />
-              <span>Relevant Information</span>
-            </div>
-            <ChevronDown className="w-4 h-4 transition-transform duration-200 group-data-[state=open]:rotate-180" />
-          </CollapsibleTrigger>
-          <CollapsibleContent className="px-4 pb-4 text-sm text-gray-700">
-            <div className="pt-2">
-              {typeof getRetrievals() === "string" ? (
-                <Markdown text={getRetrievals()} />
-              ) : (
-                <p>No relevant information available.</p>
-              )}
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
 
       {/* Input Form */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          handleSubmit(e, {
-            data: { reportData: reportData || "" },
-          });
+          send();
         }}
         className="flex flex-col space-y-3"
       >
         <Textarea
           value={input}
-          onChange={handleInputChange}
+          onChange={(e) => setInput(e.target.value)}
           placeholder={
             reportData
               ? "Ask about your medical report..."

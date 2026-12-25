@@ -1,10 +1,7 @@
-// app/api/analyze/route.ts
-import { NextResponse } from 'next/server';
-import { GoogleGenerativeAI } from '@google/generative-ai';
-import fs from 'fs';
-import path from 'path';
-
-const genAI = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY!);
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { ask, failed } from "@/lib/ai";
+import { dataUrl, readBody } from "@/lib/guard";
 
 const SYSTEM_PROMPT = `
 You are an expert Food Product Analyst specialized in ingredient analysis and nutrition science. 
@@ -23,73 +20,24 @@ const INSTRUCTIONS = `
 * List non-healthy ingredients 
 `;
 
-async function getImageAsBase64(imagePath: string): Promise<string> {
-  try {
-    // If it's already a base64 data URL, extract the base64 part
-    if (imagePath.startsWith('data:image')) {
-      const base64Data = imagePath.split(',')[1];
-      if (!base64Data) throw new Error('Invalid data URL format');
-      return base64Data;
-    }
+// the example products on the food page: the only files this route may open
+const EXAMPLES = ["hide_and_seek.jpg", "bournvita.jpg", "lays.jpg", "shampoo.jpg"];
 
-    // If it's a local path, read the file and convert to base64
-    const cleanPath = imagePath.replace(/^\//, '');
-    const publicPath = path.join(process.cwd(), 'public', cleanPath);
-    console.log('Reading image from:', publicPath);
-    
-    const imageBuffer = await fs.promises.readFile(publicPath);
-    return imageBuffer.toString('base64');
-  } catch (error) {
-    console.error('Error processing image:', error);
-    throw new Error(`Failed to process image: ${error instanceof Error ? error.message : 'Unknown error'}`);
-  }
+async function readImage(image: unknown) {
+  const example = EXAMPLES.find((name) => image === `/images/${name}`);
+  if (!example) return dataUrl(image, ["image/jpeg", "image/png", "image/webp"]);
+  const file = await readFile(path.join(process.cwd(), "public", "images", example));
+  return { inlineData: { mimeType: "image/jpeg", data: file.toString("base64") } };
 }
 
 export async function POST(request: Request) {
+  const read = await readBody(request);
+  if ("refused" in read) return read.refused;
   try {
-    const { image } = await request.json();
-    if (!image) {
-      return NextResponse.json({ error: 'No image provided' }, { status: 400 });
-    }
-
-    console.log('Processing image request:', 
-      image.substring(0, 50) + '...'
-    );
-
-    // Convert image to base64 if needed
-    const base64Image = await getImageAsBase64(image);
-    
-    // Initialize the model
-    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
-
-    console.log('Sending request to Gemini API...');
-    
-    // Analyze the image
-    const result = await model.generateContent([
-      { text: SYSTEM_PROMPT },
-      { text: INSTRUCTIONS },
-      {
-        inlineData: {
-          mimeType: "image/jpeg",
-          data: base64Image
-        }
-      }
-    ]);
-
-    const response = await result.response;
-    const analysis = response.text();
-
-    return NextResponse.json({ analysis });
+    const image = await readImage(read.body.image);
+    if (!image) return Response.json({ error: "Please send a JPG, PNG or WebP image" }, { status: 400 });
+    return Response.json({ analysis: await ask(SYSTEM_PROMPT, [INSTRUCTIONS, image]) });
   } catch (error) {
-    console.error('Analysis failed:', error);
-    
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-    const errorResponse = {
-      error: 'Analysis failed',
-      details: errorMessage,
-      timestamp: new Date().toISOString()
-    };
-
-    return NextResponse.json(errorResponse, { status: 500 });
+    return failed("Analysis", error);
   }
 }

@@ -1,16 +1,14 @@
 import { NextResponse } from 'next/server'
-import { GoogleGenerativeAI } from '@google/generative-ai'
+import { ask } from '@/lib/ai'
+import { checkCaller, medicineName } from '@/lib/guard'
 
 const FDA_API_KEY = process.env.FDA_API_KEY
-const GOOGLE_API_KEY = process.env.GOOGLE_API_KEY
-
-const genAI = new GoogleGenerativeAI(GOOGLE_API_KEY || '')
 
 async function searchFDA(query: string) {
   try {
-    const response = await fetch(
-      `https://api.fda.gov/drug/label.json?api_key=${FDA_API_KEY}&search=openfda.brand_name:"${encodeURIComponent(query)}" OR openfda.generic_name:"${encodeURIComponent(query)}"&limit=5`
-    )
+    const params = new URLSearchParams({ search: `openfda.brand_name:"${query}" OR openfda.generic_name:"${query}"`, limit: '5' })
+    if (FDA_API_KEY) params.set('api_key', FDA_API_KEY)
+    const response = await fetch(`https://api.fda.gov/drug/label.json?${params}`)
     
     if (!response.ok) {
       throw new Error(`FDA API responded with status ${response.status}`);
@@ -27,15 +25,13 @@ async function searchFDA(query: string) {
       dosage: result.dosage_and_administration?.[0] || 'No dosage information available',
     }))
   } catch (error) {
-    console.error('Error fetching from FDA:', error)
+    console.error('FDA search failed:', error instanceof Error ? error.message : 'unknown error')
     return null
   }
 }
 
 async function searchGemini(query: string) {
   try {
-    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" })
-    
     const prompt = `Provide detailed medical information about "${query}" in this exact format:
 
 Name: [Medicine Name]
@@ -47,12 +43,7 @@ Dosage: [General dosage guidelines]
 
 Please ensure all information is evidence-based and follows medical guidelines. If this exact medicine isn't known, provide information about the closest known similar medicine or drug class, but clearly state this fact in the description.`
 
-    const result = await model.generateContent([
-      { text: prompt }
-    ])
-    
-    const response = await result.response
-    const text = response.text()
+    const text = await ask(prompt, [query])
 
     // Parse the generated text into an object
     const sections = text.split('\n')
@@ -76,14 +67,15 @@ Please ensure all information is evidence-based and follows medical guidelines. 
       dosage: medicineInfo.dosage || 'No dosage information available',
     }]
   } catch (error) {
-    console.error('Error fetching from Gemini:', error)
+    console.error('AI search failed:', error instanceof Error ? error.message : 'unknown error')
     return null
   }
 }
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url)
-  const query = searchParams.get('query')
+  const no = checkCaller(request)
+  if (no) return no.refused
+  const query = medicineName(new URL(request.url).searchParams.get('query'))
 
   if (!query) {
     return NextResponse.json(
